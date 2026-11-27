@@ -116,28 +116,54 @@ export class MessageRepository {
 
   async updateDeliveryStatus(input: {
     workspaceId: string;
-    clientRef: string;
-    providerMessageId: string;
+    clientRef?: string;
+    providerMessageId?: string;
     status: Exclude<MessageDeliveryStatus, 'queued'>;
     occurredAt: Date;
   }): Promise<Message | null> {
-    const message = await this.collection().findOneAndUpdate(
+    if (!input.clientRef && !input.providerMessageId) {
+      throw new RangeError('A client reference or provider message ID is required.');
+    }
+
+    const conditions: Filter<MessageDocument>[] = [
       {
-        workspaceId: input.workspaceId,
-        clientRef: input.clientRef,
         $or: [
           { providerStatusAt: { $exists: false } },
           { providerStatusAt: { $lt: input.occurredAt } },
         ],
       },
-      {
-        $set: {
-          providerMessageId: input.providerMessageId,
-          deliveryStatus: input.status,
-          providerStatusAt: input.occurredAt,
-          updatedAt: new Date(),
-        },
+    ];
+    if (input.clientRef && input.providerMessageId) {
+      conditions.push({
+        $or: [
+          { providerMessageId: input.providerMessageId },
+          { providerMessageId: { $exists: false } },
+        ],
+      });
+    }
+
+    const filter: Filter<MessageDocument> = {
+      workspaceId: input.workspaceId,
+      direction: 'outbound',
+      $and: conditions,
+      ...(input.clientRef ? { clientRef: input.clientRef } : {}),
+      ...(!input.clientRef && input.providerMessageId
+        ? { providerMessageId: input.providerMessageId }
+        : {}),
+    };
+    const update: {
+      $set: Partial<MessageDocument>;
+    } = {
+      $set: {
+        deliveryStatus: input.status,
+        providerStatusAt: input.occurredAt,
+        updatedAt: new Date(),
+        ...(input.providerMessageId ? { providerMessageId: input.providerMessageId } : {}),
       },
+    };
+    const message = await this.collection().findOneAndUpdate(
+      filter,
+      update,
       { returnDocument: 'after' },
     );
     return message ? toMessage(message) : null;

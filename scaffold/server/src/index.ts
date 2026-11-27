@@ -109,7 +109,7 @@ app.use(securityHeaders);
 app.use(cors);
 app.use(
   '/webhooks/pigeon',
-  express.raw({ type: 'application/json', verify: captureRawBody }),
+  express.raw({ type: '*/*', inflate: false, verify: captureRawBody }),
 );
 app.use(express.json({ verify: captureRawBody }));
 app.use(express.urlencoded({ extended: false }));

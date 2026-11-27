@@ -17,7 +17,7 @@ export interface PigeonWebhookEvent {
   type: string;
   workspace: string;
   occurred_at: string;
-  data: unknown;
+  data?: unknown;
 }
 
 export interface PigeonInboundMessageEvent extends PigeonWebhookEvent {

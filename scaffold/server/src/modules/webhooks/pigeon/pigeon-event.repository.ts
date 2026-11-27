@@ -30,7 +30,7 @@ function sanitizePayload(event: PigeonWebhookEvent): PigeonWebhookEvent {
     type: event.type,
     workspace: event.workspace,
     occurred_at: event.occurred_at,
-    data: sanitizeValue(event.data),
+    ...(event.data !== undefined ? { data: sanitizeValue(event.data) } : {}),
   };
 }
 

@@ -22,6 +22,7 @@ interface OidcMetadata {
   issuer: string;
   authorizationEndpoint: string;
   tokenEndpoint: string;
+  userinfoEndpoint: string;
   jwksUri: string;
 }
 
@@ -34,6 +35,15 @@ interface OidcTransaction {
 interface VerifiedIdentity {
   sub: string;
   workspaces: WorkspaceClaim[];
+}
+
+interface VerifiedIdToken {
+  sub: string;
+}
+
+interface OidcTokens {
+  accessToken: string;
+  idToken: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -190,8 +200,17 @@ export class OidcService {
     }
 
     const metadata = await this.getMetadata();
-    const idToken = await this.exchangeCode(code, transaction.verifier, metadata);
-    const identity = await this.verifyIdToken(idToken, transaction.nonce, metadata.jwksUri);
+    const tokens = await this.exchangeCode(code, transaction.verifier, metadata);
+    const verifiedToken = await this.verifyIdToken(
+      tokens.idToken,
+      transaction.nonce,
+      metadata.jwksUri,
+    );
+    const identity = await this.getUserInfo(
+      tokens.accessToken,
+      verifiedToken.sub,
+      metadata.userinfoEndpoint,
+    );
 
     for (const workspace of identity.workspaces) {
       await this.workspaces.ensureWorkspace(
@@ -199,7 +218,10 @@ export class OidcService {
         this.pigeonApiKeys[workspace.id],
       );
     }
-    await this.workspaces.syncMembershipsForUser(identity.sub, identity.workspaces);
+    await this.workspaces.syncMembershipsForUser(
+      identity.sub,
+      identity.workspaces.map(({ id, role }) => ({ workspaceId: id, role })),
+    );
 
     await this.sessions.destroy(previousSessionId);
     const { sessionId } = await this.sessions.create(identity.sub);
@@ -232,6 +254,7 @@ export class OidcService {
       issuer: this.oidc.issuer,
       authorizationEndpoint: this.requireEndpoint(document, 'authorization_endpoint'),
       tokenEndpoint: this.requireEndpoint(document, 'token_endpoint'),
+      userinfoEndpoint: this.requireEndpoint(document, 'userinfo_endpoint'),
       jwksUri: this.requireEndpoint(document, 'jwks_uri'),
     };
   }
@@ -257,7 +280,7 @@ export class OidcService {
     code: string,
     verifier: string,
     metadata: OidcMetadata,
-  ): Promise<string> {
+  ): Promise<OidcTokens> {
     const body = new URLSearchParams({
       grant_type: 'authorization_code',
       code,
@@ -277,14 +300,17 @@ export class OidcService {
         body,
       },
     );
-    return requiredString(response, 'id_token');
+    return {
+      accessToken: requiredString(response, 'access_token'),
+      idToken: requiredString(response, 'id_token'),
+    };
   }
 
   private async verifyIdToken(
     token: string,
     expectedNonce: string,
     jwksUri: string,
-  ): Promise<VerifiedIdentity> {
+  ): Promise<VerifiedIdToken> {
     const parts = token.split('.');
     if (parts.length !== 3 || parts.some((part) => part.length === 0)) {
       throw new AuthFlowError(401, 'Identity token is invalid.');
@@ -362,10 +388,26 @@ export class OidcService {
       throw new AuthFlowError(401, 'Identity token claims are invalid.');
     }
 
-    return {
-      sub: claims.sub,
-      workspaces: parseWorkspaces(claims.workspaces),
-    };
+    return { sub: claims.sub };
+  }
+
+  private async getUserInfo(
+    accessToken: string,
+    expectedSubject: string,
+    userinfoEndpoint: string,
+  ): Promise<VerifiedIdentity> {
+    const response = await this.requestJson(
+      userinfoEndpoint,
+      401,
+      'Identity provider user information request failed.',
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+    );
+    const sub = requiredString(response, 'sub');
+    if (sub !== expectedSubject) {
+      throw new AuthFlowError(401, 'Identity provider user does not match the authenticated subject.');
+    }
+
+    return { sub, workspaces: parseWorkspaces(response.workspaces) };
   }
 
   private async requestJson(

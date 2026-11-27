@@ -5,6 +5,7 @@ import { COLLECTIONS } from '../shared/database/collections.js';
 import type { ConversationDocument } from '../modules/conversations/conversation.types.js';
 import type { MessageDocument } from '../modules/messages/message.types.js';
 import { WorkspaceRepository } from '../modules/workspaces/workspace.repository.js';
+import type { WorkspaceDocument } from '../modules/workspaces/workspace.types.js';
 import { ConversationService } from './conversation.service.js';
 import { OutboundMessageService } from './outbound-message.service.js';
 
@@ -106,7 +107,7 @@ export class GraderService {
   async claim(input: { workspace: string; contact: string; agent: string }) {
     const configuredKey = config.pigeon.apiKeys[input.workspace];
     if (!configuredKey && !(await this.database
-      .collection(COLLECTIONS.workspaces)
+      .collection<WorkspaceDocument>(COLLECTIONS.workspaces)
       .findOne({ _id: input.workspace }, { projection: { _id: 1 } }))) {
       return null;
     }

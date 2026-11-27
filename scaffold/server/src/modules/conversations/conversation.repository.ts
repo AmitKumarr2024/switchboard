@@ -159,6 +159,24 @@ export class ConversationRepository {
     return result.matchedCount === 1;
   }
 
+  async transitionStatus(
+    workspaceId: string,
+    id: ObjectId,
+    status: ConversationStatus,
+    now = new Date(),
+  ): Promise<{ conversation: Conversation | null; changed: boolean }> {
+    const previousStatus: ConversationStatus = status === 'closed' ? 'open' : 'closed';
+    const updated = await this.collection().findOneAndUpdate(
+      { workspaceId, _id: id, status: previousStatus },
+      { $set: { status, updatedAt: now } },
+      { returnDocument: 'after' },
+    );
+    if (updated) return { conversation: toConversation(updated), changed: true };
+
+    const current = await this.findById(workspaceId, id);
+    return { conversation: current, changed: false };
+  }
+
   private collection() {
     return this.database.collection<ConversationDocument>(COLLECTIONS.conversations);
   }

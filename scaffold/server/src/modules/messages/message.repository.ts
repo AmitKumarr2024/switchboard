@@ -151,9 +151,7 @@ export class MessageRepository {
         ? { providerMessageId: input.providerMessageId }
         : {}),
     };
-    const update: {
-      $set: Partial<MessageDocument>;
-    } = {
+    const update = {
       $set: {
         deliveryStatus: input.status,
         providerStatusAt: input.occurredAt,

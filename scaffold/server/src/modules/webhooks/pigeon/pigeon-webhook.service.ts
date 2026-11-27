@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Db } from 'mongodb';
+import type { Redis } from 'ioredis';
 import { config } from '../../../config.js';
 import { ConversationRepository } from '../../conversations/conversation.repository.js';
 import { MessageRepository } from '../../messages/message.repository.js';
@@ -10,6 +11,7 @@ import type {
   PigeonWebhookEvent,
 } from './pigeon-event.types.js';
 import { WorkspaceRepository } from '../../workspaces/workspace.repository.js';
+import { WorkspaceEventService } from '../../../services/workspace-event.service.js';
 
 const signatureToleranceSeconds = 5 * 60;
 const eventProcessingLeaseMilliseconds = 12_000;
@@ -171,12 +173,14 @@ export class PigeonWebhookService {
   private readonly workspaces: WorkspaceRepository;
   private readonly conversations: ConversationRepository;
   private readonly messages: MessageRepository;
+  private readonly workspaceEvents: WorkspaceEventService;
 
-  constructor(private readonly database: Db) {
+  constructor(private readonly database: Db, redis: Redis) {
     this.events = new PigeonEventRepository(database);
     this.workspaces = new WorkspaceRepository(database);
     this.conversations = new ConversationRepository(database);
     this.messages = new MessageRepository(database);
+    this.workspaceEvents = new WorkspaceEventService(redis);
   }
 
   async process(input: VerifiedPigeonWebhook): Promise<void> {
@@ -229,11 +233,26 @@ export class PigeonWebhookService {
 
     if (event.type === 'message.inbound') {
       const inbound = event as PigeonInboundMessageEvent;
+      const previousConversation = await this.conversations.findByContact(
+        event.workspace,
+        inbound.data.from,
+      );
       const conversation = await this.conversations.upsertForContact(
         event.workspace,
         inbound.data.from,
         occurredAt,
       );
+      if (!previousConversation) {
+        await this.workspaceEvents.publish(
+          event.workspace,
+          `conversation.created:${event.workspace}:${inbound.data.from}`,
+          {
+            type: 'conversation.created',
+            contact: inbound.data.from,
+            conversation_id: conversation.id.toHexString(),
+          },
+        );
+      }
       await this.messages.insertInbound({
         workspaceId: event.workspace,
         conversationId: conversation.id,
@@ -241,16 +260,52 @@ export class PigeonWebhookService {
         text: inbound.data.text,
         occurredAt,
       });
+      await this.workspaceEvents.publish(
+        event.workspace,
+        `pigeon:${event.id}:conversation`,
+        {
+          type: 'conversation.updated',
+          contact: inbound.data.from,
+          last_activity_at: occurredAt.toISOString(),
+        },
+      );
+      await this.workspaceEvents.publish(
+        event.workspace,
+        `pigeon:${event.id}`,
+        {
+          type: 'message.inbound',
+          contact: inbound.data.from,
+          message_id: inbound.data.message_id,
+        },
+      );
       return;
     }
 
     const status = event as PigeonMessageStatusEvent;
-    await this.messages.updateDeliveryStatus({
+    const updated = await this.messages.updateDeliveryStatus({
       workspaceId: event.workspace,
       clientRef: status.data.client_ref,
       providerMessageId: status.data.message_id,
       status: status.data.status,
       occurredAt,
     });
+    if (updated) {
+      const conversation = await this.conversations.findById(
+        event.workspace,
+        updated.conversationId,
+      );
+      if (conversation) {
+        await this.workspaceEvents.publish(
+          event.workspace,
+          `pigeon:${event.id}`,
+          {
+            type: 'message.status',
+            contact: conversation.contact,
+            client_ref: status.data.client_ref,
+            status: status.data.status,
+          },
+        );
+      }
+    }
   }
 }

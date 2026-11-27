@@ -21,6 +21,7 @@ function toRecord(document: IdempotencyDocument): IdempotencyRecord {
     createdAt: document.createdAt,
     updatedAt: document.updatedAt,
     ...(document.leaseUntil ? { leaseUntil: document.leaseUntil } : {}),
+    ...(document.nextAttemptAt ? { nextAttemptAt: document.nextAttemptAt } : {}),
     ...(document.providerMessageId ? { providerMessageId: document.providerMessageId } : {}),
   };
 }
@@ -98,10 +99,20 @@ export class IdempotencyRepository {
       provider: 'pigeon',
       operation: 'message.send',
       key,
-      $or: [
-        { state: 'queued' },
-        { state: 'failed' },
-        { state: 'processing', leaseUntil: { $lte: now } },
+      $and: [
+        {
+          $or: [
+            { state: 'queued' },
+            { state: 'failed' },
+            { state: 'processing', leaseUntil: { $lte: now } },
+          ],
+        },
+        {
+          $or: [
+            { nextAttemptAt: { $exists: false } },
+            { nextAttemptAt: { $lte: now } },
+          ],
+        },
       ],
     };
     const claimed = await this.collection().findOneAndUpdate(
@@ -112,11 +123,43 @@ export class IdempotencyRepository {
           leaseUntil: new Date(now.getTime() + leaseMilliseconds),
           updatedAt: now,
         },
+        $unset: { nextAttemptAt: '' },
         $inc: { attempts: 1 },
       },
       { returnDocument: 'after' },
     );
     return claimed ? toRecord(claimed) : null;
+  }
+
+  async listReady(now = new Date(), limit = 50): Promise<IdempotencyRecord[]> {
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw new RangeError('Outbound operation batch size must be a positive integer.');
+    }
+
+    const records = await this.collection()
+      .find({
+        provider: 'pigeon',
+        operation: 'message.send',
+        $and: [
+          {
+            $or: [
+              { state: 'queued' },
+              { state: 'failed' },
+              { state: 'processing', leaseUntil: { $lte: now } },
+            ],
+          },
+          {
+            $or: [
+              { nextAttemptAt: { $exists: false } },
+              { nextAttemptAt: { $lte: now } },
+            ],
+          },
+        ],
+      })
+      .sort({ createdAt: 1, _id: 1 })
+      .limit(Math.min(limit, 200))
+      .toArray();
+    return records.map(toRecord);
   }
 
   async markAccepted(
@@ -131,7 +174,7 @@ export class IdempotencyRepository {
         provider: 'pigeon',
         operation: 'message.send',
         key,
-        state: { $ne: 'accepted' },
+        state: { $in: ['processing', 'queued', 'failed', 'accepted'] },
       },
       {
         $set: {
@@ -139,7 +182,7 @@ export class IdempotencyRepository {
           providerMessageId,
           updatedAt: now,
         },
-        $unset: { leaseUntil: '' },
+        $unset: { leaseUntil: '', nextAttemptAt: '' },
       },
     );
     return result.matchedCount === 1;
@@ -148,6 +191,7 @@ export class IdempotencyRepository {
   async markFailed(
     workspaceId: string,
     key: string,
+    nextAttemptAt: Date,
     now = new Date(),
   ): Promise<boolean> {
     const result = await this.collection().updateOne(
@@ -159,7 +203,38 @@ export class IdempotencyRepository {
         state: 'processing',
       },
       {
-        $set: { state: 'failed', updatedAt: now },
+        $set: { state: 'failed', nextAttemptAt, updatedAt: now },
+        $unset: { leaseUntil: '' },
+      },
+    );
+    return result.matchedCount === 1;
+  }
+
+  async markRejected(
+    workspaceId: string,
+    key: string,
+    now = new Date(),
+  ): Promise<boolean> {
+    const result = await this.collection().updateOne(
+      { workspaceId, provider: 'pigeon', operation: 'message.send', key, state: 'processing' },
+      {
+        $set: { state: 'rejected', updatedAt: now },
+        $unset: { leaseUntil: '', nextAttemptAt: '' },
+      },
+    );
+    return result.matchedCount === 1;
+  }
+
+  async defer(
+    workspaceId: string,
+    key: string,
+    nextAttemptAt: Date,
+    now = new Date(),
+  ): Promise<boolean> {
+    const result = await this.collection().updateOne(
+      { workspaceId, provider: 'pigeon', operation: 'message.send', key, state: 'processing' },
+      {
+        $set: { state: 'queued', nextAttemptAt, updatedAt: now },
         $unset: { leaseUntil: '' },
       },
     );

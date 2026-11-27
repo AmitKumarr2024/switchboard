@@ -95,6 +95,13 @@ const indexes: ReadonlyArray<readonly [string, IndexDescription]> = [
       name: 'outbound_operation_claim',
     },
   ],
+  [
+    COLLECTIONS.idempotencyKeys,
+    {
+      key: { state: 1, nextAttemptAt: 1, leaseUntil: 1, createdAt: 1 },
+      name: 'outbound_ready_queue',
+    },
+  ],
 ];
 
 export async function initializeDatabaseIndexes(database: Db): Promise<void> {

@@ -10,7 +10,8 @@ export type OutboundOperationState =
   | 'queued'
   | 'processing'
   | 'accepted'
-  | 'failed';
+  | 'failed'
+  | 'rejected';
 
 export interface IdempotencyDocument extends Document {
   _id: ObjectId;
@@ -24,6 +25,7 @@ export interface IdempotencyDocument extends Document {
   createdAt: Date;
   updatedAt: Date;
   leaseUntil?: Date;
+  nextAttemptAt?: Date;
   providerMessageId?: string;
 }
 
@@ -39,6 +41,7 @@ export interface IdempotencyRecord {
   createdAt: Date;
   updatedAt: Date;
   leaseUntil?: Date;
+  nextAttemptAt?: Date;
   providerMessageId?: string;
 }
 

@@ -19,11 +19,15 @@ import { conversationsRouter } from './modules/conversations/routes.js';
 import { messagesRouter } from './modules/messages/routes.js';
 import { pigeonWebhookRouter } from './modules/webhooks/pigeon/routes.js';
 import { graderRouter } from './modules/grader/routes.js';
+import { OutboundMessageWorker } from './services/outbound-message.service.js';
+import { WorkspaceWebSocketService } from './services/workspace-websocket.service.js';
 
 const app = express();
 const server = createServer(app);
 let database: Db | undefined;
 let redis: Redis | undefined;
+let outboundWorker: OutboundMessageWorker | undefined;
+let webSocketService: WorkspaceWebSocketService | undefined;
 let ready = false;
 let shutdownTask: Promise<void> | undefined;
 
@@ -54,7 +58,10 @@ function cors(req: Request, res: Response, next: NextFunction): void {
       return;
     }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, x-grader-token');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Authorization, Content-Type, Idempotency-Key, x-grader-token',
+    );
     res.setHeader('Access-Control-Max-Age', '600');
     res.sendStatus(204);
     return;
@@ -146,6 +153,16 @@ function closeHttpServer(httpServer: Server): Promise<void> {
 }
 
 async function closeAfterStartupFailure(): Promise<void> {
+  if (outboundWorker) {
+    const worker = outboundWorker;
+    outboundWorker = undefined;
+    await worker.stop();
+  }
+  if (webSocketService) {
+    const sockets = webSocketService;
+    webSocketService = undefined;
+    await sockets.close();
+  }
   if (redis) {
     redis.disconnect();
     redis = undefined;
@@ -168,6 +185,26 @@ async function shutdown(signal: string): Promise<void> {
       await closeHttpServer(server);
     } catch (error) {
       errors.push(error);
+    }
+
+    if (outboundWorker) {
+      const worker = outboundWorker;
+      outboundWorker = undefined;
+      try {
+        await worker.stop();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+
+    if (webSocketService) {
+      const sockets = webSocketService;
+      webSocketService = undefined;
+      try {
+        await sockets.close();
+      } catch (error) {
+        errors.push(error);
+      }
     }
 
     if (redis) {
@@ -247,6 +284,11 @@ async function start(): Promise<void> {
     if (redisResponse !== 'PONG') {
       throw new Error('Redis readiness check did not return PONG.');
     }
+
+    webSocketService = new WorkspaceWebSocketService(database, redis);
+    await webSocketService.start(server);
+    outboundWorker = new OutboundMessageWorker(database, redis);
+    outboundWorker.start();
 
     await listen(server, config.port);
     ready = true;

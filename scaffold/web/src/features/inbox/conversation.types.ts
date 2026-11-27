@@ -20,3 +20,8 @@ export interface ConversationQuery {
   workspaceId: string;
   limit?: number;
 }
+
+export interface ConversationActionArgs {
+  workspaceId: string;
+  conversationId: string;
+}

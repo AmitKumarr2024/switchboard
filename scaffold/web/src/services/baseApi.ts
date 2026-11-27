@@ -10,6 +10,6 @@ export const baseApi = createApi({
       return headers;
     },
   }),
-  tagTypes: ['Conversation'],
+  tagTypes: ['Conversation', 'Message'],
   endpoints: () => ({}),
 });

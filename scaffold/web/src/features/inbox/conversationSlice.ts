@@ -1,6 +1,5 @@
-import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
+import { createSlice, isRejectedWithValue, type PayloadAction } from '@reduxjs/toolkit';
 import { authApi } from '../auth/authApi';
-import { conversationApi } from './conversationApi';
 import { workspaceSelected } from '../workspaces/workspaceSlice';
 
 interface ConversationUiState {
@@ -30,7 +29,7 @@ const conversationSlice = createSlice({
       .addMatcher(authApi.endpoints.getCurrentUser.matchRejected, (state) => {
         state.selectedConversationId = null;
       })
-      .addMatcher(conversationApi.endpoints.getConversations.matchRejected, (state, action) => {
+      .addMatcher(isRejectedWithValue, (state, action) => {
         const payload = action.payload;
         if (
           typeof payload === 'object'

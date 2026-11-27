@@ -1,6 +1,5 @@
-import { createSlice } from '@reduxjs/toolkit';
+import { createSlice, isRejectedWithValue } from '@reduxjs/toolkit';
 import { authApi } from './authApi';
-import { conversationApi } from '../inbox/conversationApi';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'error';
 
@@ -71,11 +70,12 @@ const authSlice = createSlice({
           state.error = messageFromPayload(action.payload, action.error.message);
         }
       })
-      .addMatcher(conversationApi.endpoints.getConversations.matchRejected, (state, action) => {
+      .addMatcher(isRejectedWithValue, (state, action) => {
         if (statusFromPayload(action.payload) !== 401) return;
         state.status = 'unauthenticated';
         state.user = null;
         state.error = null;
+        state.actionError = null;
       })
       .addMatcher(authApi.endpoints.logout.matchPending, (state) => {
         state.actionError = null;

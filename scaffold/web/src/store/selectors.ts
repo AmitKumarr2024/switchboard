@@ -13,3 +13,9 @@ export const selectActiveWorkspace = (state: RootState) => (
 export const selectSelectedConversationId = (state: RootState) => (
   state.conversationUi.selectedConversationId
 );
+export const selectRealtimeConnectionStatus = (state: RootState, workspaceId: string) => (
+  state.realtime.workspaces[workspaceId]?.status ?? 'disconnected'
+);
+export const selectRealtimeLastSequence = (state: RootState, workspaceId: string) => (
+  state.realtime.workspaces[workspaceId]?.lastSequence ?? 0
+);

@@ -1,6 +1,5 @@
-import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
+import { createSlice, isRejectedWithValue, type PayloadAction } from '@reduxjs/toolkit';
 import { authApi } from '../auth/authApi';
-import { conversationApi } from '../inbox/conversationApi';
 import type { WorkspaceMembership } from '../../types/auth';
 
 interface WorkspaceState {
@@ -44,7 +43,7 @@ const workspaceSlice = createSlice({
         state.memberships = [];
         state.activeWorkspaceId = null;
       })
-      .addMatcher(conversationApi.endpoints.getConversations.matchRejected, (state, action) => {
+      .addMatcher(isRejectedWithValue, (state, action) => {
         const payload = action.payload;
         if (
           typeof payload === 'object'

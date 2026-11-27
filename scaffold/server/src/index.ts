@@ -11,6 +11,7 @@ import type { Redis } from 'ioredis';
 import { config } from './config.js';
 import { getDb } from './db.js';
 import { getRedis } from './redis.js';
+import { initializeDatabaseIndexes } from './shared/database/indexes.js';
 import type { RequestWithCookies, RequestWithRawBody } from './shared/http.js';
 import { authRouter } from './modules/auth/routes.js';
 import { workspacesRouter } from './modules/workspaces/routes.js';
@@ -231,6 +232,7 @@ async function start(): Promise<void> {
         cause: error,
       });
     }
+    await initializeDatabaseIndexes(database);
 
     redis = getRedis();
     let redisResponse: string;

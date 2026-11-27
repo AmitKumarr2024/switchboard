@@ -9,6 +9,20 @@ try {
 }
 
 const env = (name: string, fallback: string) => process.env[name] ?? fallback;
+const envBoolean = (name: string, fallback: boolean) => {
+  const value = env(name, String(fallback));
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  throw new Error(`${name} must be "true" or "false".`);
+};
+
+const envPositiveInteger = (name: string, fallback: number) => {
+  const value = Number(env(name, String(fallback)));
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`${name} must be a positive integer.`);
+  }
+  return value;
+};
 
 export const config = {
   port: Number(env('PORT', '4000')),
@@ -28,8 +42,16 @@ export const config = {
   oidc: {
     issuer: env('OIDC_ISSUER', 'http://localhost:4020'),
     clientId: env('OIDC_CLIENT_ID', 'switchboard-web'),
-    clientSecret: env('OIDC_CLIENT_SECRET', 'dev-secret-not-for-production'),
+    clientSecret: env('OIDC_CLIENT_SECRET', ''),
     redirectUri: env('OIDC_REDIRECT_URI', 'http://localhost:4000/auth/callback'),
+  },
+  session: {
+    ttlSeconds: envPositiveInteger('SESSION_TTL_SECONDS', 28_800),
+    oidcTransactionTtlSeconds: envPositiveInteger('OIDC_TRANSACTION_TTL_SECONDS', 300),
+    cookieName: env('SESSION_COOKIE_NAME', 'switchboard_session'),
+    cookieDomain: env('SESSION_COOKIE_DOMAIN', ''),
+    cookiePath: env('SESSION_COOKIE_PATH', '/'),
+    cookieSecure: envBoolean('SESSION_COOKIE_SECURE', false),
   },
   paybox: {
     url: env('PAYBOX_URL', 'http://localhost:4030'),

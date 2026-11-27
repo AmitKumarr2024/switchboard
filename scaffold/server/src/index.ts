@@ -13,7 +13,7 @@ import { getDb } from './db.js';
 import { getRedis } from './redis.js';
 import { initializeDatabaseIndexes } from './shared/database/indexes.js';
 import type { RequestWithCookies, RequestWithRawBody } from './shared/http.js';
-import { authRouter } from './modules/auth/routes.js';
+import { authApiRouter, authRouter } from './modules/auth/routes.js';
 import { workspacesRouter } from './modules/workspaces/routes.js';
 import { conversationsRouter } from './modules/conversations/routes.js';
 import { messagesRouter } from './modules/messages/routes.js';
@@ -91,6 +91,7 @@ function parseCookies(req: Request, _res: Response, next: NextFunction): void {
 function registerRoutes(application: Express): void {
   const routeMounts: ReadonlyArray<readonly [string, Router]> = [
     ['/auth', authRouter],
+    ['/api', authApiRouter],
     ['/api/workspaces', workspacesRouter],
     ['/api/conversations', conversationsRouter],
     ['/api/messages', messagesRouter],

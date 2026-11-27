@@ -1,5 +1,6 @@
 import { ObjectId, type Db } from 'mongodb';
 import { COLLECTIONS } from '../../shared/database/collections.js';
+import { isDuplicateKeyError } from '../../shared/database/mongo-errors.js';
 import type {
   Workspace,
   WorkspaceDocument,
@@ -42,6 +43,32 @@ export class WorkspaceRepository {
     return toWorkspace(document);
   }
 
+  async ensureWorkspace(
+    workspaceId: string,
+    pigeonApiKey?: string,
+    createdAt = new Date(),
+  ): Promise<Workspace> {
+    const update = {
+      $setOnInsert: {
+        _id: workspaceId,
+        createdAt,
+      },
+      ...(pigeonApiKey ? { $set: { 'pigeon.apiKey': pigeonApiKey } } : {}),
+    };
+
+    try {
+      await this.database
+        .collection<WorkspaceDocument>(COLLECTIONS.workspaces)
+        .updateOne({ _id: workspaceId }, update, { upsert: true });
+    } catch (error) {
+      if (!isDuplicateKeyError(error)) throw error;
+    }
+
+    const workspace = await this.findById(workspaceId);
+    if (!workspace) throw new Error('Workspace was not persisted.');
+    return workspace;
+  }
+
   async findById(workspaceId: string): Promise<Workspace | null> {
     const document = await this.database
       .collection<WorkspaceDocument>(COLLECTIONS.workspaces)
@@ -63,19 +90,28 @@ export class WorkspaceRepository {
     const memberships = this.database.collection<WorkspaceMembershipDocument>(
       COLLECTIONS.workspaceMemberships,
     );
-    await memberships.updateOne(
-      { workspaceId, userId },
-      {
-        $set: { role, updatedAt: now },
-        $setOnInsert: {
-          _id: new ObjectId(),
-          workspaceId,
-          userId,
-          createdAt: now,
+    try {
+      await memberships.updateOne(
+        { workspaceId, userId },
+        {
+          $set: { role, updatedAt: now },
+          $setOnInsert: {
+            _id: new ObjectId(),
+            workspaceId,
+            userId,
+            createdAt: now,
+          },
         },
-      },
-      { upsert: true },
-    );
+        { upsert: true },
+      );
+    } catch (error) {
+      if (!isDuplicateKeyError(error)) throw error;
+      const retried = await memberships.updateOne(
+        { workspaceId, userId },
+        { $set: { role, updatedAt: now } },
+      );
+      if (retried.matchedCount !== 1) throw error;
+    }
 
     const membership = await memberships.findOne({ workspaceId, userId });
     if (!membership) throw new Error('Workspace membership was not persisted.');
@@ -113,6 +149,26 @@ export class WorkspaceRepository {
         ? [{ workspace: toWorkspace(workspace), membership: toMembership(membership) }]
         : [];
     });
+  }
+
+  async syncMembershipsForUser(
+    userId: string,
+    memberships: ReadonlyArray<{ workspaceId: string; role: WorkspaceRole }>,
+    now = new Date(),
+  ): Promise<WorkspaceWithMembership[]> {
+    for (const membership of memberships) {
+      await this.addOrUpdateMember(membership.workspaceId, userId, membership.role, now);
+    }
+
+    const workspaceIds = memberships.map(({ workspaceId }) => workspaceId);
+    const membershipFilter = workspaceIds.length
+      ? { userId, workspaceId: { $nin: workspaceIds } }
+      : { userId };
+    await this.database
+      .collection<WorkspaceMembershipDocument>(COLLECTIONS.workspaceMemberships)
+      .deleteMany(membershipFilter);
+
+    return this.findForUser(userId);
   }
 
   async setPigeonApiKey(workspaceId: string, apiKey: string): Promise<boolean> {
